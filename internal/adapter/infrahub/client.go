@@ -259,3 +259,85 @@ func (c *infrahubClient) DownloadArtifact(apiURL string, artifactID string, targ
 	}
 	return nil, fmt.Errorf("failed to download artifact after retries: %v", lastErr)
 }
+
+// RunMutation sends a GraphQL mutation to the Infrahub API
+func (c *infrahubClient) RunMutation(apiURL string, branch string, mutation string, token string) error {
+	mutationURL := fmt.Sprintf("%s/graphql/%s", strings.TrimSuffix(apiURL, "/"), branch)
+
+	payload := graphqlMutationPayload{
+		Query: mutation,
+	}
+
+	payloadBytes, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("failed to marshal mutation payload: %w", err)
+	}
+
+	var resp *http.Response
+	var lastErr error
+	backoff := 200 * time.Millisecond
+
+	for attempts := 0; attempts < 5; attempts++ {
+		req, err := http.NewRequest("POST", mutationURL, bytes.NewReader(payloadBytes))
+		if err != nil {
+			return fmt.Errorf("failed to create mutation request: %w", err)
+		}
+
+		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", token))
+		req.Header.Set("Content-Type", "application/json")
+
+		resp, err = http.DefaultClient.Do(req)
+		if err == nil && resp.StatusCode == http.StatusOK {
+			break
+		}
+		if resp != nil {
+			if cerr := resp.Body.Close(); cerr != nil {
+				fmt.Printf("warning: failed to close response body: %v\n", cerr)
+			}
+		}
+		lastErr = err
+		time.Sleep(backoff)
+		backoff *= 2
+	}
+
+	if resp == nil {
+		return fmt.Errorf("mutation request failed after retries: %w", lastErr)
+	}
+	defer func() {
+		if cerr := resp.Body.Close(); cerr != nil {
+			fmt.Printf("warning: failed to close response body: %v\n", cerr)
+		}
+	}()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("mutation failed with status %s: %s", resp.Status, body)
+	}
+
+	var result graphqlMutationResponse
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return fmt.Errorf("failed to decode mutation response: %w", err)
+	}
+
+	if len(result.Errors) > 0 {
+		messages := make([]string, len(result.Errors))
+		for i, e := range result.Errors {
+			messages[i] = e.Message
+		}
+		return fmt.Errorf("mutation returned errors: %s", strings.Join(messages, "; "))
+	}
+
+	return nil
+}
+
+// BuildObjectMutation constructs a GraphQL mutation string for updating an Infrahub object.
+func BuildObjectMutation(kind string, objectID string, attributes map[string]string) string {
+	var attrParts []string
+	for attr, val := range attributes {
+		attrParts = append(attrParts, fmt.Sprintf(`%s: {value: %q}`, attr, val))
+	}
+	return fmt.Sprintf(
+		`mutation { %sUpdate(data: {id: %q, %s}) { ok } }`,
+		kind, objectID, strings.Join(attrParts, ", "),
+	)
+}

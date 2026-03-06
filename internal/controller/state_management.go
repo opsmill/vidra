@@ -62,6 +62,10 @@ func MarkStateFailed(
 			obj.Status.LastSyncTime = metav1.Now()
 			obj.Status.LastError = originalErr.Error()
 			obj.Status.SyncState = infrahubv1alpha1.StateFailed
+		case *infrahubv1alpha1.InfrahubWriteBack:
+			obj.Status.LastWriteBackTime = metav1.Now()
+			obj.Status.LastError = originalErr.Error()
+			obj.Status.WriteBackState = infrahubv1alpha1.StateFailed
 		default:
 			// Log unsupported resource type error
 			logger.Error(fmt.Errorf("unsupported resource type"), "failed to update resource status")

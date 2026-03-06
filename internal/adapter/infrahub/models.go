@@ -57,3 +57,13 @@ func CreateArtifactsFromAPIResponse(apiResponse artifactIDQueryResult) []domain.
 type LoginResponse struct {
 	Token string `json:"access_token"`
 }
+
+type graphqlMutationPayload struct {
+	Query string `json:"query"`
+}
+
+type graphqlMutationResponse struct {
+	Errors []struct {
+		Message string `json:"message"`
+	} `json:"errors,omitempty"`
+}

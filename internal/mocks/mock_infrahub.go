@@ -85,3 +85,17 @@ func (mr *MockInfrahubClientMockRecorder) RunQuery(queryName, apiURL, artifactNa
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RunQuery", reflect.TypeOf((*MockInfrahubClient)(nil).RunQuery), queryName, apiURL, artifactName, targetBranche, targetDate, token)
 }
+
+// RunMutation mocks base method.
+func (m *MockInfrahubClient) RunMutation(apiURL, branch, mutation, token string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RunMutation", apiURL, branch, mutation, token)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// RunMutation indicates an expected call of RunMutation.
+func (mr *MockInfrahubClientMockRecorder) RunMutation(apiURL, branch, mutation, token any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RunMutation", reflect.TypeOf((*MockInfrahubClient)(nil).RunMutation), apiURL, branch, mutation, token)
+}
