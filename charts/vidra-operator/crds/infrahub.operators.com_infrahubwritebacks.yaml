@@ -1,0 +1,206 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.16.1
+  name: infrahubwritebacks.infrahub.operators.com
+spec:
+  group: infrahub.operators.com
+  names:
+    kind: InfrahubWriteBack
+    listKind: InfrahubWriteBackList
+    plural: infrahubwritebacks
+    singular: infrahubwriteback
+  scope: Cluster
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: InfrahubWriteBack is the Schema for the infrahubwritebacks API
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: InfrahubWriteBackSpec defines the desired state of InfrahubWriteBack
+            properties:
+              mappings:
+                description: Mappings defines how watched resource fields map to Infrahub
+                  object attributes
+                items:
+                  description: WriteBackMapping defines how a watched resource maps
+                    to an Infrahub object
+                  properties:
+                    attributeMappings:
+                      description: AttributeMappings maps resource fields to Infrahub
+                        object attributes
+                      items:
+                        description: AttributeMapping maps a Kubernetes resource field
+                          to an Infrahub object attribute
+                        properties:
+                          infrahubAttribute:
+                            description: InfrahubAttribute is the Infrahub attribute
+                              name to write to
+                            type: string
+                          resourceFieldPath:
+                            description: |-
+                              ResourceFieldPath is a dot-separated path into the resource
+                              (e.g., "data.access_key_id" for Secrets, "status.atProvider.id" for Crossplane MRs)
+                            type: string
+                        required:
+                        - infrahubAttribute
+                        - resourceFieldPath
+                        type: object
+                      type: array
+                    infrahubIDFrom:
+                      description: InfrahubIDFrom specifies how to resolve the Infrahub
+                        object ID from the watched resource
+                      properties:
+                        resourceAnnotation:
+                          description: ResourceAnnotation reads the value from a resource
+                            annotation key
+                          type: string
+                        resourceFieldPath:
+                          description: ResourceFieldPath reads the value from a dot-separated
+                            field path (e.g., "status.atProvider.id")
+                          type: string
+                      type: object
+                    infrahubKind:
+                      description: InfrahubKind is the full Infrahub object kind (e.g.,
+                        "CustomerManagementSupportBucket")
+                      type: string
+                  required:
+                  - attributeMappings
+                  - infrahubIDFrom
+                  - infrahubKind
+                  type: object
+                type: array
+              resourceSelector:
+                description: ResourceSelector identifies which Kubernetes resources
+                  to watch for write-back data
+                properties:
+                  apiVersion:
+                    description: APIVersion of the resource to watch (e.g., "v1",
+                      "tf.upbound.io/v1beta1")
+                    minLength: 1
+                    type: string
+                  kind:
+                    description: Kind of the resource to watch (e.g., "Secret", "Workspace",
+                      "Bucket")
+                    minLength: 1
+                    type: string
+                  labelSelector:
+                    additionalProperties:
+                      type: string
+                    description: LabelSelector filters resources by labels
+                    type: object
+                  namespace:
+                    description: Namespace to watch for resources (empty = all namespaces)
+                    type: string
+                required:
+                - apiVersion
+                - kind
+                type: object
+              source:
+                description: Source contains the Infrahub connection information
+                properties:
+                  artefactName:
+                    description: Artifact name that is being handled by the operator,
+                      this is used to identify the resource in Infrahub
+                    minLength: 1
+                    type: string
+                  infrahubAPIURL:
+                    description: URL for the Infrahub API (e.g., https://infrahub.example.com)
+                    pattern: ^(http|https)://[a-zA-Z0-9.-]+(:[0-9]+)?(?:/[a-zA-Z0-9-]+)*$
+                    type: string
+                  targetBranch:
+                    default: main
+                    description: The target branch in Infrahub to interact with
+                    minLength: 1
+                    type: string
+                  targetDate:
+                    description: The target date in Infrahub for all the interactions
+                      (e.g., "2025-01-01T00:00:00Z or -2d" for the artifact from two
+                      days ago). If not set, the operator will use the current date.
+                    type: string
+                required:
+                - artefactName
+                - infrahubAPIURL
+                - targetBranch
+                type: object
+            required:
+            - mappings
+            - resourceSelector
+            - source
+            type: object
+          status:
+            description: InfrahubWriteBackStatus defines the observed state of InfrahubWriteBack
+            properties:
+              lastError:
+                description: LastError provides details about the last error encountered
+                type: string
+              lastWriteBackTime:
+                description: LastWriteBackTime indicates the last successful write-back
+                format: date-time
+                type: string
+              processedResources:
+                description: ProcessedResources tracks which resources have been written
+                  back
+                items:
+                  description: ProcessedResourceStatus tracks the write-back state
+                    for a single resource
+                  properties:
+                    infrahubObjectID:
+                      description: InfrahubObjectID that was updated
+                      type: string
+                    lastWriteBack:
+                      description: LastWriteBack timestamp
+                      format: date-time
+                      type: string
+                    name:
+                      description: Name of the resource
+                      type: string
+                    namespace:
+                      description: Namespace of the resource
+                      type: string
+                    resourceVersion:
+                      description: ResourceVersion of the resource when last processed
+                      type: string
+                  required:
+                  - infrahubObjectID
+                  - lastWriteBack
+                  - name
+                  - resourceVersion
+                  type: object
+                type: array
+              writeBackState:
+                description: WriteBackState indicates the current state of the write-back
+                  operation
+                enum:
+                - Pending
+                - Running
+                - Succeeded
+                - Failed
+                - Stale
+                type: string
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

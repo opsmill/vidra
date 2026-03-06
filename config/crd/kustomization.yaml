@@ -4,6 +4,7 @@
 resources:
 - bases/infrahub.operators.com_vidraresources.yaml
 - bases/infrahub.operators.com_infrahubsyncs.yaml
+- bases/infrahub.operators.com_infrahubwritebacks.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:

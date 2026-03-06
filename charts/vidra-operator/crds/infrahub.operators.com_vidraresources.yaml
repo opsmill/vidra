@@ -1,11 +1,10 @@
+---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
-  name: vidraresources.infrahub.operators.com
   annotations:
     controller-gen.kubebuilder.io/version: v0.16.1
-  labels:
-  {{- include "vidra-operator.labels" . | nindent 4 }}
+  name: vidraresources.infrahub.operators.com
 spec:
   group: infrahub.operators.com
   names:
@@ -41,13 +40,13 @@ spec:
             description: VidraResourceSpec defines the desired state of VidraResource
             properties:
               destination:
-                description: Destination contains the destination information for the
-                  resource
+                description: Destination contains the destination information for
+                  the resource
                 properties:
                   namespace:
-                    description: Default Namespace in the Kubernetes cluster where the
-                      resource should be sent, if they do not hava a namespace already
-                      set
+                    description: Default Namespace in the Kubernetes cluster where
+                      the resource should be sent, if they do not hava a namespace
+                      already set
                     type: string
                   reconcileOnEvents:
                     default: false
@@ -59,6 +58,7 @@ spec:
                     description: Only needed if you need to deploy to two Kubernetis
                       cluster (multicluster) if set to "httlps://kubernetes.default.svc"
                       or omitted, the operator will use the current cluster
+                    pattern: ^(http|https)://[a-zA-Z0-9.-]+(:[0-9]+)?(?:/[a-zA-Z0-9-]+)*$
                     type: string
                 type: object
               manifest:
@@ -85,12 +85,13 @@ spec:
                 description: LastError contains the last error message if any
                 type: string
               lastSyncTime:
-                description: LastSyncTime indicates the last time the resource was synchronized
+                description: LastSyncTime indicates the last time the resource was
+                  synchronized
                 format: date-time
                 type: string
               managedResources:
-                description: ManagedResources contains a list of resources managed by
-                  this VidraResource
+                description: ManagedResources contains a list of resources managed
+                  by this VidraResource
                 items:
                   properties:
                     apiVersion:
@@ -117,9 +118,3 @@ spec:
     storage: true
     subresources:
       status: {}
-status:
-  acceptedNames:
-    kind: ""
-    plural: ""
-  conditions: []
-  storedVersions: []
