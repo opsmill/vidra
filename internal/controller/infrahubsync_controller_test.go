@@ -271,12 +271,12 @@ var _ = Describe("InfrahubSync Controller", func() {
 				mockClient.EXPECT().
 					DownloadArtifact(apiURL, gomock.Any(), targetBranche, targetDate, "mock-token").
 					Return(bytes.NewReader([]byte(`{
-							"apiVersion": "v1", 
-							"kind": "ConfigMap", 
+							"apiVersion": "v1",
+							"kind": "ConfigMap",
 							"metadata": {
 								"name": "example"
 							}
-						}`)), nil).Times(3)
+						}`)), nil).Times(2)
 
 				By("reconciling the resource with two artifacts")
 				_, err := reconciler.Reconcile(ctx, reconcile.Request{

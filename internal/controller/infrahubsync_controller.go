@@ -21,6 +21,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -121,11 +122,18 @@ func (r *InfrahubSyncReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{RequeueAfter: r.RequeueAfter}, MarkStateFailed(ctx, r.Client, infrahubSync, err)
 	}
 
-	// Update the status of the InfrahubSync resource
+	// Update the status of the InfrahubSync resource. Record the set of artifact
+	// checksums we just processed so the next reconcile can skip artifacts whose
+	// content hasn't changed (see the dedup check in processArtifacts).
+	checksums := make([]string, 0, len(*queryResult))
+	for _, a := range *queryResult {
+		checksums = append(checksums, a.Checksum)
+	}
 	if err := MarkState(ctx, r.Client, infrahubSync, func() {
 		infrahubSync.Status.SyncState = infrahubv1alpha1.StateSucceeded
 		infrahubSync.Status.LastSyncTime = metav1.Now()
 		infrahubSync.Status.LastError = ""
+		infrahubSync.Status.Checksums = checksums
 	}); err != nil {
 		logger.Error(err, "Failed to update SyncState to Success")
 		return ctrl.Result{RequeueAfter: r.RequeueAfter}, err
@@ -212,14 +220,7 @@ func (r *InfrahubSyncReconciler) processArtifacts(
 	// Create or update resources for current artifacts
 	for _, artifact := range *artifacts {
 
-		found := false
-		for _, checksum := range infrahubSync.Status.Checksums {
-			if artifact.Checksum == checksum {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !slices.Contains(infrahubSync.Status.Checksums, artifact.Checksum) {
 			contentReader, err := r.InfrahubClient.DownloadArtifact(
 				infrahubSync.Spec.Source.InfrahubAPIURL,
 				artifact.ID,
