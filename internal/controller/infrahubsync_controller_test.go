@@ -148,21 +148,21 @@ var _ = Describe("InfrahubSync Controller", func() {
 			Expect(k8sClient.Get(ctx, namespacedName, instance)).To(Succeed())
 			Expect(k8sClient.Delete(ctx, instance)).To(Succeed())
 			By("deleting the infrahub resource for cleanup")
-			res := &infrahubv1alpha1.VidraResource{}
-			err := k8sClient.Get(ctx, types.NamespacedName{
-				Name:      artifact1.ID,
-				Namespace: namespace,
-			}, res)
-			if err == nil {
-				Expect(k8sClient.Delete(ctx, res)).To(Succeed())
-			}
-			res2 := &infrahubv1alpha1.VidraResource{}
-			err = k8sClient.Get(ctx, types.NamespacedName{
-				Name:      artifact2.ID,
-				Namespace: namespace,
-			}, res2)
-			if err == nil {
-				Expect(k8sClient.Delete(ctx, res2)).To(Succeed())
+			// VidraResources carry a finalizer; envtest doesn't run the VidraResource
+			// controller, so we must strip the finalizer to let the API server remove
+			// them. Otherwise leftover VidraResources from earlier specs pollute the
+			// next spec's view (with stale owner refs) and break owner-scoped logic.
+			for _, name := range []string{artifact1.ID, artifact2.ID} {
+				res := &infrahubv1alpha1.VidraResource{}
+				err := k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, res)
+				if err != nil {
+					continue
+				}
+				if len(res.Finalizers) > 0 {
+					res.SetFinalizers(nil)
+					Expect(k8sClient.Update(ctx, res)).To(Succeed())
+				}
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, res))).To(Succeed())
 			}
 		})
 		Context("Once the resource exists", func() {
@@ -462,6 +462,18 @@ var _ = Describe("InfrahubSync Controller", func() {
 		Context("Error handling", func() {
 
 			It("should return an error when resource creation or update fails", func() {
+				By("pre-creating the VidraResource so reconcile takes the Update path")
+				existing := &infrahubv1alpha1.VidraResource{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      artifact1.ID,
+						Namespace: namespace,
+					},
+					Spec: infrahubv1alpha1.VidraResourceSpec{
+						Manifest: "{}",
+					},
+				}
+				Expect(k8sClient.Create(ctx, existing)).To(Succeed())
+
 				By("setting up mock expectations")
 				mockClient.EXPECT().
 					Login(apiURL, "test-user", "test-pass").

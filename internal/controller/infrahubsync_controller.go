@@ -192,19 +192,20 @@ func (r *InfrahubSyncReconciler) processArtifacts(
 		return fmt.Errorf("failed to list VidraResources: %w", err)
 	}
 
-	// Delete stale resources
+	// Delete stale resources owned by this InfrahubSync. Scoping by owner ref
+	// prevents multiple InfrahubSyncs targeting the same destination from
+	// deleting each other's VidraResources.
 	for _, res := range resourceList.Items {
-		if res.Spec.Destination.Server == infrahubSync.Spec.Destination.Server &&
-			res.Spec.Destination.Namespace == infrahubSync.Spec.Destination.Namespace {
-
-			if _, exists := currentArtifactIDs[res.Name]; !exists {
-				if err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
-					return r.Delete(ctx, &res)
-				}); err != nil {
-					return fmt.Errorf("failed to delete stale VidraResource %s: %w", res.Name, err)
-				}
-				log.Info("Deleted stale VidraResource", "name", res.Name)
+		if !metav1.IsControlledBy(&res, infrahubSync) {
+			continue
+		}
+		if _, exists := currentArtifactIDs[res.Name]; !exists {
+			if err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+				return r.Delete(ctx, &res)
+			}); err != nil {
+				return fmt.Errorf("failed to delete stale VidraResource %s: %w", res.Name, err)
 			}
+			log.Info("Deleted stale VidraResource", "name", res.Name)
 		}
 	}
 
