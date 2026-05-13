@@ -15,7 +15,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -323,117 +322,87 @@ func (r *VidraResourceReconciler) deleteManagedResource(ctx context.Context, res
 func (r *VidraResourceReconciler) applyResource(ctx context.Context, res *infrahubv1alpha1.VidraResource, desired *unstructured.Unstructured, destClient client.Client) error {
 	logger := log.FromContext(ctx)
 
-	// Prepare the existing resource object
-	existing := &unstructured.Unstructured{}
-	existing.SetGroupVersionKind(desired.GroupVersionKind())
-	existing.SetNamespace(desired.GetNamespace())
-	existing.SetName(desired.GetName())
-	// Add label "managed-by": "vidra" to the resource
 	labels := desired.GetLabels()
 	if labels == nil {
 		labels = map[string]string{}
 	}
-	labels["managed-by"] = "vidra"
+	labels["managed-by"] = vidraOperator
 	desired.SetLabels(labels)
 
-	// Try fetching the existing resource
-	err := destClient.Get(ctx, client.ObjectKeyFromObject(existing), existing)
-	if err != nil {
-		if errors.IsNotFound(err) {
-			// Resource doesn't exist, create it
-			return destClient.Create(ctx, desired)
-		}
+	// We still read the live object once per apply, but only to enforce two
+	// invariants that SSA can't express on its own:
+	//   1. refuse to take over a pre-existing object that isn't ours (first
+	//      sync only, matching the previous behavior),
+	//   2. preserve the comma-separated owner annotation when another
+	//      VidraResource has already claimed this object.
+	existing := &unstructured.Unstructured{}
+	existing.SetGroupVersionKind(desired.GroupVersionKind())
+	switch err := destClient.Get(ctx, client.ObjectKeyFromObject(desired), existing); {
+	case errors.IsNotFound(err):
+		// new object — SSA will create it
+	case err != nil:
 		return err
-	}
-
-	// Log resource existence and check if it's managed by the operator
-	logger.Info("Resource already exists", "name", existing.GetName(), "namespace", existing.GetNamespace())
-
-	if existing.GetAnnotations()["managed-by"] != vidraOperator && res.Status.LastSyncTime.IsZero() {
-		fmt.Printf("Resource %s/%s already exists but is not managed by this operator\n", existing.GetNamespace(), existing.GetName())
-		return fmt.Errorf("resource %s/%s already exists but is not managed by this operator", existing.GetNamespace(), existing.GetName())
-	}
-
-	// Check if annotations match, if so, update resource
-	if r.shouldUpdateResource(existing, desired) {
-		logger.Info("Resource already exists and is managed by this vidraResource -> updating", "name", existing.GetName(), "namespace", existing.GetNamespace())
-		if r.isEqual(existing, desired) {
-			return nil
+	default:
+		if existing.GetAnnotations()["managed-by"] != vidraOperator && res.Status.LastSyncTime.IsZero() {
+			return fmt.Errorf("resource %s/%s already exists but is not managed by this operator", existing.GetNamespace(), existing.GetName())
 		}
-		desired.SetResourceVersion(existing.GetResourceVersion())
-		return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
-			return destClient.Update(ctx, desired)
-		})
-	}
-
-	// Normalize spec maps before comparing
-	if r.isEqual(existing, desired) {
-		// If specs are equal, patch the owner annotation
-		logger.Info("Resource is managed by another vidraResource, patching owner annotation", "name", existing.GetName(), "namespace", existing.GetNamespace())
-		if err := MarkState(ctx, r.Client, res, func() {
-			res.Status.LastError = fmt.Sprintf("Warning: resource is already managed by vidraResource: %s", existing.GetAnnotations()[OwnerAnnotation])
-		}); err != nil {
-			logger.Error(err, "Failed to update LastError with warning")
-			return err
+		if priorOwners := existing.GetAnnotations()[OwnerAnnotation]; priorOwners != "" && priorOwners != res.Name {
+			merged := mergeOwnerAnnotation(priorOwners, res.Name)
+			ann := desired.GetAnnotations()
+			if ann == nil {
+				ann = map[string]string{}
+			}
+			ann[OwnerAnnotation] = merged
+			desired.SetAnnotations(ann)
+			if merged != res.Name {
+				if err := MarkState(ctx, r.Client, res, func() {
+					res.Status.LastError = fmt.Sprintf("Warning: resource is already managed by vidraResource: %s", priorOwners)
+				}); err != nil {
+					logger.Error(err, "Failed to update LastError with warning")
+					return err
+				}
+			}
 		}
-		return r.patchOwnerAnnotation(ctx, desired, existing, destClient)
-	}
-	logger.Info("updating changed resource", "name", existing.GetName(), "namespace", existing.GetNamespace())
-	desired.SetResourceVersion(existing.GetResourceVersion())
-	return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
-		return destClient.Update(ctx, desired)
-	})
-}
-
-func (r *VidraResourceReconciler) shouldUpdateResource(existing, desired *unstructured.Unstructured) bool {
-	existingAnnotations := existing.GetAnnotations()
-	desiredAnnotations := desired.GetAnnotations()
-
-	return existingAnnotations[OwnerAnnotation] == desiredAnnotations[OwnerAnnotation]
-}
-
-func (r *VidraResourceReconciler) isEqual(existing, desired *unstructured.Unstructured) bool {
-	// Prepare deep copies for safe comparison
-	existingCopy := existing.DeepCopy()
-	desiredCopy := desired.DeepCopy()
-
-	// Remove finalizers, status, and metadata from both objects
-	r.removeFinalizers(existingCopy)
-	r.removeFinalizers(desiredCopy)
-	delete(existingCopy.Object, "status")
-	delete(desiredCopy.Object, "status")
-	delete(existingCopy.Object, "metadata")
-	delete(desiredCopy.Object, "metadata")
-
-	return equality.Semantic.DeepEqual(desiredCopy.Object, existingCopy.Object)
-}
-
-func (r *VidraResourceReconciler) removeFinalizers(resource *unstructured.Unstructured) {
-	if spec, ok := resource.Object["spec"].(map[string]interface{}); ok {
-		delete(spec, "finalizers")
-	} else {
-		resource.Object["spec"] = map[string]interface{}{}
-	}
-}
-
-func (r *VidraResourceReconciler) patchOwnerAnnotation(ctx context.Context, desired, existing *unstructured.Unstructured, destClient client.Client) error {
-	// Prepare a patch to update the owner annotation
-	patch := existing.DeepCopy()
-	patchAnnotations := patch.GetAnnotations()
-	if patchAnnotations == nil {
-		patchAnnotations = map[string]string{}
 	}
 
-	// Combine owner annotations
-	existingAnnotations := existing.GetAnnotations()
-	desiredAnnotations := desired.GetAnnotations()
-	patchAnnotations[OwnerAnnotation] = fmt.Sprintf("%s,%s", existingAnnotations[OwnerAnnotation], desiredAnnotations[OwnerAnnotation])
-	existing.SetAnnotations(patchAnnotations)
+	// Strip server-managed metadata so SSA accepts the payload.
+	desired.SetResourceVersion("")
+	desired.SetManagedFields(nil)
+	unstructured.RemoveNestedField(desired.Object, "metadata", "creationTimestamp")
+	delete(desired.Object, "status")
 
-	// Retry on conflict when patching annotations
-	return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
-		return destClient.Patch(ctx, existing, client.MergeFrom(patch))
-	})
+	// Server-Side Apply: vidra only owns the fields it explicitly sets in the
+	// manifest. Fields written by other controllers (e.g. Crossplane filling in
+	// spec.forProvider defaults) remain owned by them and are not reverted on
+	// re-apply — which was the cause of the EC2 restart on operator restart.
+	// ForceOwnership lets us reclaim fields that earlier versions of vidra
+	// wrote via client-side Update.
+	return destClient.Patch(ctx, desired, client.Apply,
+		client.FieldOwner(vidraOperator),
+		client.ForceOwnership,
+	)
+}
+
+// mergeOwnerAnnotation returns a deduped comma-separated owner list with self
+// appended when not already present.
+func mergeOwnerAnnotation(existing, self string) string {
+	seen := map[string]struct{}{}
+	out := make([]string, 0)
+	for _, o := range strings.Split(existing, ",") {
+		o = strings.TrimSpace(o)
+		if o == "" {
+			continue
+		}
+		if _, ok := seen[o]; ok {
+			continue
+		}
+		seen[o] = struct{}{}
+		out = append(out, o)
+	}
+	if _, ok := seen[self]; !ok {
+		out = append(out, self)
+	}
+	return strings.Join(out, ",")
 }
 
 // Finalizer helpers
