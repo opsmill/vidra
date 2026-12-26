@@ -36,6 +36,10 @@ const (
 	FinalizerName   = "vidraresource.infrahub.operators.com/finalizer"
 	OwnerAnnotation = "vidraresource.infrahub.operators.com/owned-by"
 	vidraOperator   = "vidra"
+
+	// ExternalNameAnnotation holds the identifier with which Crossplane finds
+	// the external resource of a managed resource.
+	ExternalNameAnnotation = "crossplane.io/external-name"
 )
 
 type VidraResourceReconciler struct {
@@ -319,7 +323,15 @@ func (r *VidraResourceReconciler) deleteManagedResource(ctx context.Context, res
 	return nil
 }
 
-func (r *VidraResourceReconciler) applyResource(ctx context.Context, res *infrahubv1alpha1.VidraResource, desired *unstructured.Unstructured, destClient client.Client) error {
+func (r *VidraResourceReconciler) applyResource(ctx context.Context, res *infrahubv1alpha1.VidraResource, manifest *unstructured.Unstructured, destClient client.Client) error {
+	// Fields never conflict because the patch forces ownership: a conflict means
+	// that the live object changed after it was read, so it is read again.
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		return r.applyManifest(ctx, res, manifest.DeepCopy(), destClient)
+	})
+}
+
+func (r *VidraResourceReconciler) applyManifest(ctx context.Context, res *infrahubv1alpha1.VidraResource, desired *unstructured.Unstructured, destClient client.Client) error {
 	logger := log.FromContext(ctx)
 
 	labels := desired.GetLabels()
@@ -329,12 +341,15 @@ func (r *VidraResourceReconciler) applyResource(ctx context.Context, res *infrah
 	labels["managed-by"] = vidraOperator
 	desired.SetLabels(labels)
 
-	// We still read the live object once per apply, but only to enforce two
+	// We still read the live object once per apply, but only to enforce three
 	// invariants that SSA can't express on its own:
 	//   1. refuse to take over a pre-existing object that isn't ours (first
 	//      sync only, matching the previous behavior),
 	//   2. preserve the comma-separated owner annotation when another
-	//      VidraResource has already claimed this object.
+	//      VidraResource has already claimed this object,
+	//   3. keep the external name of a live object, because the manifest can
+	//      hold an older one or none.
+	resourceVersion := ""
 	existing := &unstructured.Unstructured{}
 	existing.SetGroupVersionKind(desired.GroupVersionKind())
 	switch err := destClient.Get(ctx, client.ObjectKeyFromObject(desired), existing); {
@@ -363,10 +378,14 @@ func (r *VidraResourceReconciler) applyResource(ctx context.Context, res *infrah
 				}
 			}
 		}
+		if keepExternalName(ctx, desired, existing) {
+			resourceVersion = existing.GetResourceVersion()
+		}
 	}
 
-	// Strip server-managed metadata so SSA accepts the payload.
-	desired.SetResourceVersion("")
+	// Strip server-managed metadata so SSA accepts the payload. The version of
+	// the live object stays when the payload depends on its external name.
+	desired.SetResourceVersion(resourceVersion)
 	desired.SetManagedFields(nil)
 	unstructured.RemoveNestedField(desired.Object, "metadata", "creationTimestamp")
 	delete(desired.Object, "status")
@@ -381,6 +400,28 @@ func (r *VidraResourceReconciler) applyResource(ctx context.Context, res *infrah
 		client.FieldOwner(vidraOperator),
 		client.ForceOwnership,
 	)
+}
+
+// keepExternalName gives the manifest the external name of the live object. With
+// an older name, Crossplane would lose the external resource and could create
+// another one. It reports whether the manifest has an external name afterwards.
+func keepExternalName(ctx context.Context, desired, existing *unstructured.Unstructured) bool {
+	live := existing.GetAnnotations()[ExternalNameAnnotation]
+	ann := desired.GetAnnotations()
+	declared := ann[ExternalNameAnnotation]
+	if live == "" || live == declared {
+		return declared != ""
+	}
+	if declared != "" {
+		log.FromContext(ctx).Info("Keeping the external name of the live resource instead of the one in the manifest",
+			"kind", existing.GetKind(), "name", existing.GetName(), "live", live, "manifest", declared)
+	}
+	if ann == nil {
+		ann = map[string]string{}
+	}
+	ann[ExternalNameAnnotation] = live
+	desired.SetAnnotations(ann)
+	return true
 }
 
 // mergeOwnerAnnotation returns a deduped comma-separated owner list with self

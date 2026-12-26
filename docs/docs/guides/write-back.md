@@ -163,6 +163,16 @@ When a rule selects no resource, `status.message` names the rule. The state can 
 - **A failure does not stop the other resources.** Vidra records them, and tries the failed ones again in the next pass. When Infrahub does not answer or refuses the login, Vidra stops the pass and tries everything again in the next one.
 - **Vidra writes attributes of the kind `HashedPassword` in each pass.** Infrahub returns only the hash, so the comparison always finds a difference.
 
+## Giving the recorded identifiers of Crossplane resources back to Kubernetes
+
+Crossplane finds the cloud resource of a managed resource with the annotation `crossplane.io/external-name`. A managed resource that is created again without this annotation can create a second cloud resource. A team prevents this when the manifest contains the recorded identifier:
+
+1. A rule records the annotation `crossplane.io/external-name` in Infrahub.
+2. The Infrahub Transformation writes the recorded value in the same annotation of the manifest. Infrahub must generate the artifact again after Vidra records a value.
+3. When the Kubernetes resource is lost, Vidra creates it again from the artifact, and Crossplane finds the existing cloud resource.
+
+**Vidra keeps the external name of an existing resource.** When the Kubernetes resource already has a value in `crossplane.io/external-name`, Vidra applies the manifest with that value, also when the manifest has another value or none. An artifact that Infrahub generated before the last change of the identifier therefore does not replace the current one. For the same reason, an artifact cannot change the external name of an existing resource. To change it, edit the annotation of the Kubernetes resource.
+
 ## Changing the interval
 
 Set `requeueWriteBackAfter` in the [ConfigMap of Vidra](usage#configuring-vidra) and restart the operator. The default is 30 seconds. Unlike the other intervals, `0` does not disable the passes: Vidra uses the default.

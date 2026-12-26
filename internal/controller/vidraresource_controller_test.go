@@ -30,6 +30,22 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
+// racingClient runs afterFirstRead once a first object is read, as another
+// controller that writes the object before Vidra does.
+type racingClient struct {
+	client.Client
+	afterFirstRead func()
+	reads          int
+}
+
+func (c *racingClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	err := c.Client.Get(ctx, key, obj, opts...)
+	if c.reads++; c.reads == 1 {
+		c.afterFirstRead()
+	}
+	return err
+}
+
 var _ = Describe("should reconcile correctly with different Destination.Server values", func() {
 	servers := []string{
 		"", // empty destination server
@@ -748,6 +764,100 @@ data:
 
 						// Ensure the resource was updated with new data
 						Expect(updatedConfigMap.Data["key1"]).To(Equal("updated-value"))
+					})
+
+					Context("When a manifest declares a Crossplane resource", func() {
+						const configMapName = "external-name"
+
+						var deployK8sClient client.Client
+
+						reconcileManifest := func(externalName string) {
+							GinkgoHelper()
+							annotations := ""
+							if externalName != "" {
+								annotations = fmt.Sprintf("\n  annotations:\n    %s: %s", ExternalNameAnnotation, externalName)
+							}
+							instance := &infrahubv1alpha1.VidraResource{}
+							Expect(k8sClient.Get(ctx, namespacedName, instance)).To(Succeed())
+							instance.Spec.Manifest = fmt.Sprintf("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: %s%s\ndata:\n  declared: %q\n",
+								configMapName, annotations, externalName)
+							Expect(k8sClient.Update(ctx, instance)).To(Succeed())
+
+							deployK8sClient = setupDynamicMulticlusterFactoryMock(ctx, k8sClient, mockDynamicMulticlusterFactory, namespacedName, secondK8sClient)
+							_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: namespacedName})
+							Expect(err).NotTo(HaveOccurred())
+						}
+						deployed := func() *v1.ConfigMap {
+							GinkgoHelper()
+							configMap := &v1.ConfigMap{}
+							Expect(deployK8sClient.Get(ctx, types.NamespacedName{Name: configMapName, Namespace: namespace}, configMap)).To(Succeed())
+							return configMap
+						}
+						assign := func(externalName string) {
+							GinkgoHelper()
+							configMap := deployed()
+							configMap.Annotations[ExternalNameAnnotation] = externalName
+							Expect(deployK8sClient.Update(ctx, configMap, client.FieldOwner("crossplane"))).To(Succeed())
+						}
+
+						BeforeEach(func() {
+							mockRESTMapper.EXPECT().
+								RESTMapping(gomock.Any(), gomock.Any()).
+								Return(&meta.RESTMapping{Scope: meta.RESTScopeNamespace}, nil).
+								AnyTimes()
+						})
+
+						AfterEach(func() {
+							Expect(client.IgnoreNotFound(deployK8sClient.Delete(ctx, &v1.ConfigMap{
+								ObjectMeta: metav1.ObjectMeta{Name: configMapName, Namespace: namespace},
+							}))).To(Succeed())
+						})
+
+						It("should create the resource with the external name of the manifest", func() {
+							reconcileManifest("vpc-1")
+							Expect(deployed().Annotations).To(HaveKeyWithValue(ExternalNameAnnotation, "vpc-1"))
+						})
+
+						It("should set the external name of the manifest on a live resource without one", func() {
+							reconcileManifest("")
+							Expect(deployed().Annotations).NotTo(HaveKey(ExternalNameAnnotation))
+							reconcileManifest("vpc-1")
+							Expect(deployed().Annotations).To(HaveKeyWithValue(ExternalNameAnnotation, "vpc-1"))
+						})
+
+						It("should keep the external name of the live resource when the manifest has an older one", func() {
+							reconcileManifest("vpc-1")
+							assign("vpc-2")
+							reconcileManifest("vpc-1")
+							Expect(deployed().Annotations).To(HaveKeyWithValue(ExternalNameAnnotation, "vpc-2"))
+							Expect(deployed().Data).To(HaveKeyWithValue("declared", "vpc-1"))
+						})
+
+						It("should keep the external name that it applied when the manifest no longer has one", func() {
+							reconcileManifest("vpc-1")
+							reconcileManifest("")
+							Expect(deployed().Annotations).To(HaveKeyWithValue(ExternalNameAnnotation, "vpc-1"))
+							Expect(deployed().Data).To(HaveKeyWithValue("declared", ""))
+						})
+
+						It("should keep an external name that changes between the read and the write", func() {
+							reconcileManifest("vpc-1")
+							manifest := &unstructured.Unstructured{Object: map[string]any{
+								"apiVersion": "v1",
+								"kind":       "ConfigMap",
+								"metadata": map[string]any{
+									"name":        configMapName,
+									"namespace":   namespace,
+									"annotations": map[string]any{ExternalNameAnnotation: "vpc-1", "managed-by": vidraOperator, OwnerAnnotation: resourceName},
+								},
+							}}
+							instance := &infrahubv1alpha1.VidraResource{}
+							Expect(k8sClient.Get(ctx, namespacedName, instance)).To(Succeed())
+							racing := &racingClient{Client: deployK8sClient, afterFirstRead: func() { assign("vpc-2") }}
+							Expect(reconciler.applyResource(ctx, instance, manifest, racing)).To(Succeed())
+							Expect(racing.reads).To(Equal(2))
+							Expect(deployed().Annotations).To(HaveKeyWithValue(ExternalNameAnnotation, "vpc-2"))
+						})
 					})
 
 					It("should not update an existing resource if it is not managed by the operator", func() {
