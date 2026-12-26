@@ -2,7 +2,9 @@ package infrahub
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,11 +16,30 @@ import (
 	"github.com/infrahub-operator/vidra/internal/domain"
 )
 
-type infrahubClient struct{}
+// requestTimeout limits each request to Infrahub, including the time to read its answer.
+const requestTimeout = 30 * time.Second
+
+type infrahubClient struct {
+	http http.Client
+}
 
 // NewClient returns a new InfrahubClient.
 func NewClient() domain.InfrahubClient {
-	return &infrahubClient{}
+	return NewClientWithTimeout(requestTimeout)
+}
+
+// NewClientWithTimeout returns a new InfrahubClient with another limit for each request.
+func NewClientWithTimeout(timeout time.Duration) domain.InfrahubClient {
+	return &infrahubClient{http: http.Client{Timeout: timeout}}
+}
+
+// keepBody reads and closes the body of a refused request, so that its text can still be reported after the retries.
+func keepBody(resp *http.Response) {
+	body, _ := io.ReadAll(resp.Body)
+	if cerr := resp.Body.Close(); cerr != nil {
+		fmt.Printf("warning: failed to close response body: %v\n", cerr)
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
 }
 
 var relativeFormatRegex = regexp.MustCompile(`^[a-zA-Z]+[-+]\d+[smh]$`)
@@ -110,14 +131,12 @@ func (c *infrahubClient) RunQuery(queryName string, apiURL string, artifactName 
 		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", token))
 		req.Header.Set("Content-Type", "application/json")
 
-		resp, err = http.DefaultClient.Do(req)
+		resp, err = c.http.Do(req)
 		if err == nil && resp.StatusCode == http.StatusOK {
 			break
 		}
 		if resp != nil {
-			if cerr := resp.Body.Close(); cerr != nil {
-				fmt.Printf("warning: failed to close response body: %v\n", cerr)
-			}
+			keepBody(resp)
 		}
 		lastErr = err
 		time.Sleep(backoff)
@@ -170,17 +189,18 @@ func (c *infrahubClient) Login(apiURL, username, password string) (string, error
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("Content-Type", "application/json")
 
-		resp, err = http.DefaultClient.Do(req)
+		resp, err = c.http.Do(req)
 		if err == nil && resp.StatusCode == http.StatusOK {
 			break
 		}
 
 		if resp != nil {
-			if cerr := resp.Body.Close(); cerr != nil {
-				fmt.Printf("warning: failed to close response body: %v\n", cerr)
-			}
+			keepBody(resp)
 		}
 		lastErr = err
+		if errors.Is(err, context.DeadlineExceeded) {
+			break // Infrahub had the whole time limit to answer: do not wait for it four more times
+		}
 		time.Sleep(backoff)
 		backoff *= 2
 	}
@@ -196,7 +216,7 @@ func (c *infrahubClient) Login(apiURL, username, password string) (string, error
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("login failed with status %s: %s", resp.Status, body)
+		return "", fmt.Errorf("login failed with status %s: %s", resp.Status, errorText(body))
 	}
 
 	var loginResp LoginResponse
@@ -235,15 +255,13 @@ func (c *infrahubClient) DownloadArtifact(apiURL string, artifactID string, targ
 		}
 		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", token))
 
-		resp, err = http.DefaultClient.Do(req)
+		resp, err = c.http.Do(req)
 		if err == nil && resp.StatusCode == http.StatusOK {
 			// Success
 			return resp.Body, nil
 		}
 		if resp != nil {
-			if cerr := resp.Body.Close(); cerr != nil {
-				fmt.Printf("warning: failed to close response body: %v\n", cerr)
-			}
+			keepBody(resp)
 		}
 		lastErr = err
 		time.Sleep(backoff)
@@ -258,86 +276,4 @@ func (c *infrahubClient) DownloadArtifact(apiURL string, artifactID string, targ
 		return nil, fmt.Errorf("failed to download artifact after retries, last status code: %d, response: %s", resp.StatusCode, body)
 	}
 	return nil, fmt.Errorf("failed to download artifact after retries: %v", lastErr)
-}
-
-// RunMutation sends a GraphQL mutation to the Infrahub API
-func (c *infrahubClient) RunMutation(apiURL string, branch string, mutation string, token string) error {
-	mutationURL := fmt.Sprintf("%s/graphql/%s", strings.TrimSuffix(apiURL, "/"), branch)
-
-	payload := graphqlMutationPayload{
-		Query: mutation,
-	}
-
-	payloadBytes, err := json.Marshal(payload)
-	if err != nil {
-		return fmt.Errorf("failed to marshal mutation payload: %w", err)
-	}
-
-	var resp *http.Response
-	var lastErr error
-	backoff := 200 * time.Millisecond
-
-	for attempts := 0; attempts < 5; attempts++ {
-		req, err := http.NewRequest("POST", mutationURL, bytes.NewReader(payloadBytes))
-		if err != nil {
-			return fmt.Errorf("failed to create mutation request: %w", err)
-		}
-
-		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", token))
-		req.Header.Set("Content-Type", "application/json")
-
-		resp, err = http.DefaultClient.Do(req)
-		if err == nil && resp.StatusCode == http.StatusOK {
-			break
-		}
-		if resp != nil {
-			if cerr := resp.Body.Close(); cerr != nil {
-				fmt.Printf("warning: failed to close response body: %v\n", cerr)
-			}
-		}
-		lastErr = err
-		time.Sleep(backoff)
-		backoff *= 2
-	}
-
-	if resp == nil {
-		return fmt.Errorf("mutation request failed after retries: %w", lastErr)
-	}
-	defer func() {
-		if cerr := resp.Body.Close(); cerr != nil {
-			fmt.Printf("warning: failed to close response body: %v\n", cerr)
-		}
-	}()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("mutation failed with status %s: %s", resp.Status, body)
-	}
-
-	var result graphqlMutationResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return fmt.Errorf("failed to decode mutation response: %w", err)
-	}
-
-	if len(result.Errors) > 0 {
-		messages := make([]string, len(result.Errors))
-		for i, e := range result.Errors {
-			messages[i] = e.Message
-		}
-		return fmt.Errorf("mutation returned errors: %s", strings.Join(messages, "; "))
-	}
-
-	return nil
-}
-
-// BuildObjectMutation constructs a GraphQL mutation string for updating an Infrahub object.
-func BuildObjectMutation(kind string, objectID string, attributes map[string]string) string {
-	var attrParts []string
-	for attr, val := range attributes {
-		attrParts = append(attrParts, fmt.Sprintf(`%s: {value: %q}`, attr, val))
-	}
-	return fmt.Sprintf(
-		`mutation { %sUpdate(data: {id: %q, %s}) { ok } }`,
-		kind, objectID, strings.Join(attrParts, ", "),
-	)
 }

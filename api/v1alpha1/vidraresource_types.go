@@ -66,6 +66,8 @@ type ManagedResourceStatus struct {
 type State string
 
 const (
+	// StatePending means that the resource still waits for something
+	StatePending State = "Pending"
 	// Indicates the resource is currently reconciling
 	StateRunning State = "Running"
 	// Indicates the resource reconciliation was successful

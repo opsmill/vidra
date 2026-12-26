@@ -10,6 +10,7 @@
 package mock
 
 import (
+	context "context"
 	io "io"
 	reflect "reflect"
 
@@ -71,6 +72,21 @@ func (mr *MockInfrahubClientMockRecorder) Login(apiURL, username, password any) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Login", reflect.TypeOf((*MockInfrahubClient)(nil).Login), apiURL, username, password)
 }
 
+// ReadNodes mocks base method.
+func (m *MockInfrahubClient) ReadNodes(ctx context.Context, session domain.Session, kind string, attributes []string, humanFriendlyIDs [][]string) ([]domain.Node, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReadNodes", ctx, session, kind, attributes, humanFriendlyIDs)
+	ret0, _ := ret[0].([]domain.Node)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReadNodes indicates an expected call of ReadNodes.
+func (mr *MockInfrahubClientMockRecorder) ReadNodes(ctx, session, kind, attributes, humanFriendlyIDs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadNodes", reflect.TypeOf((*MockInfrahubClient)(nil).ReadNodes), ctx, session, kind, attributes, humanFriendlyIDs)
+}
+
 // RunQuery mocks base method.
 func (m *MockInfrahubClient) RunQuery(queryName, apiURL, artifactName, targetBranche, targetDate, token string) (*[]domain.Artifact, error) {
 	m.ctrl.T.Helper()
@@ -86,16 +102,17 @@ func (mr *MockInfrahubClientMockRecorder) RunQuery(queryName, apiURL, artifactNa
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RunQuery", reflect.TypeOf((*MockInfrahubClient)(nil).RunQuery), queryName, apiURL, artifactName, targetBranche, targetDate, token)
 }
 
-// RunMutation mocks base method.
-func (m *MockInfrahubClient) RunMutation(apiURL, branch, mutation, token string) error {
+// UpdateNodes mocks base method.
+func (m *MockInfrahubClient) UpdateNodes(ctx context.Context, session domain.Session, kind string, updates []domain.NodeUpdate) ([]error, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "RunMutation", apiURL, branch, mutation, token)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret := m.ctrl.Call(m, "UpdateNodes", ctx, session, kind, updates)
+	ret0, _ := ret[0].([]error)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
-// RunMutation indicates an expected call of RunMutation.
-func (mr *MockInfrahubClientMockRecorder) RunMutation(apiURL, branch, mutation, token any) *gomock.Call {
+// UpdateNodes indicates an expected call of UpdateNodes.
+func (mr *MockInfrahubClientMockRecorder) UpdateNodes(ctx, session, kind, updates any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RunMutation", reflect.TypeOf((*MockInfrahubClient)(nil).RunMutation), apiURL, branch, mutation, token)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateNodes", reflect.TypeOf((*MockInfrahubClient)(nil).UpdateNodes), ctx, session, kind, updates)
 }
