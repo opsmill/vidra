@@ -2,4 +2,5 @@
 resources:
 - infrahub_v1alpha1_vidraresource.yaml
 - infrahub_v1alpha1_infrahubsync.yaml
+- infrahub_v1alpha1_infrahubwriteback.yaml
 # +kubebuilder:scaffold:manifestskustomizesamples

@@ -1,0 +1,43 @@
+apiVersion: infrahub.operators.com/v1alpha1
+kind: InfrahubWriteBack
+metadata:
+  labels:
+    app.kubernetes.io/name: vidra
+    app.kubernetes.io/managed-by: kustomize
+  name: infrahubwriteback-sample
+spec:
+  source:
+    infrahubAPIURL: "https://infrahub-server.infrahub.orb.local"
+    targetBranch: "main"
+  rules:
+    # Record the identifier that the cloud provider gives to each VPC and each subnet
+    - resources:
+        - apiVersion: ec2.aws.upbound.io/v1beta1
+          kinds: [VPC, Subnet]
+      labelSelector:
+        matchLabels:
+          managed-by: vidra
+      node:
+        kind: InfraCloudResource
+        # The elements have the order of human_friendly_id in the Infrahub schema
+        humanFriendlyID:
+          - annotation: example.com/network
+          - annotation: example.com/resource
+      attributes:
+        identifier:
+          field: status.atProvider.id
+    # Record the endpoint of each database from its connection Secret
+    - resources:
+        - apiVersion: v1
+          kinds: [Secret]
+      namespace: databases
+      labelSelector:
+        matchLabels:
+          example.com/record: "true"
+      node:
+        kind: InfraDatabase
+        humanFriendlyID:
+          - label: example.com/database
+      attributes:
+        endpoint:
+          field: data.endpoint

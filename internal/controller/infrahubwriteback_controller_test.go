@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -20,6 +22,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -296,6 +299,21 @@ var _ = Describe("InfrahubWriteBack controller", func() {
 
 		It("accepts several kinds, a label selector and each source, and sets the branch", func() {
 			Expect(apply(nil)).To(Succeed())
+		})
+		It("accepts the sample, which the documentation page also shows", func() {
+			sample, err := os.ReadFile("../../config/samples/infrahub_v1alpha1_infrahubwriteback.yaml")
+			Expect(err).NotTo(HaveOccurred())
+			page, err := os.ReadFile("../../docs/docs/guides/write-back.md")
+			Expect(err).NotTo(HaveOccurred())
+			spec := func(text []byte) map[string]any {
+				obj := &unstructured.Unstructured{}
+				Expect(yaml.Unmarshal(text, obj)).To(Succeed())
+				return obj.Object["spec"].(map[string]any)
+			}
+			_, example, _ := bytes.Cut(page, []byte("```yaml\n"))
+			example, _, _ = bytes.Cut(example, []byte("```\n"))
+			Expect(spec(example)).To(Equal(spec(sample)))
+			Expect(apply(func(s map[string]any) { maps.Copy(s, spec(sample)) })).To(Succeed())
 		})
 		DescribeTable("refuses",
 			func(change func(map[string]any), message string) {

@@ -9,11 +9,12 @@ output:
 
 processor:
   ignoreTypes: 
-    - "(InfrahubSync|VidraResource)List$"
+    - "(InfrahubSync|InfrahubWriteBack|VidraResource)List$"
   ignoreFields:
     - "TypeMeta$"
   order:
     - InfrahubSync
+    - InfrahubWriteBack
     - VidraResource
 
 render:
