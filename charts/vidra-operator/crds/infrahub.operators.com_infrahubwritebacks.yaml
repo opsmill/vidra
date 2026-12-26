@@ -14,7 +14,30 @@ spec:
     singular: infrahubwriteback
   scope: Cluster
   versions:
-  - name: v1alpha1
+  - additionalPrinterColumns:
+    - jsonPath: .status.writeBackState
+      name: State
+      type: string
+    - jsonPath: .status.recorded
+      name: Recorded
+      type: integer
+    - jsonPath: .status.waiting
+      name: Waiting
+      type: integer
+    - jsonPath: .status.failed
+      name: Failed
+      type: integer
+    - jsonPath: .status.lastError
+      name: Error
+      type: string
+    - jsonPath: .status.message
+      name: Message
+      priority: 1
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
     schema:
       openAPIV3Schema:
         description: InfrahubWriteBack is the Schema for the infrahubwritebacks API
@@ -37,140 +60,221 @@ spec:
           metadata:
             type: object
           spec:
-            description: InfrahubWriteBackSpec defines the desired state of InfrahubWriteBack
+            description: Spec defines the desired state of InfrahubWriteBack
             properties:
-              mappings:
-                description: Mappings defines how watched resource fields map to Infrahub
-                  object attributes
+              rules:
+                description: Rules define which values of which Kubernetes resources
+                  are recorded on which Infrahub nodes
                 items:
-                  description: WriteBackMapping defines how a watched resource maps
-                    to an Infrahub object
+                  description: WriteBackRule records values of the selected Kubernetes
+                    resources, each resource on one Infrahub node
                   properties:
-                    attributeMappings:
-                      description: AttributeMappings maps resource fields to Infrahub
-                        object attributes
-                      items:
-                        description: AttributeMapping maps a Kubernetes resource field
-                          to an Infrahub object attribute
+                    attributes:
+                      additionalProperties:
+                        description: ValueSource reads one value of a Kubernetes resource.
+                          Exactly one of its fields is set
+                        maxProperties: 1
+                        minProperties: 1
                         properties:
-                          infrahubAttribute:
-                            description: InfrahubAttribute is the Infrahub attribute
-                              name to write to
+                          annotation:
+                            description: Annotation is the key of an annotation
+                            minLength: 1
                             type: string
-                          resourceFieldPath:
-                            description: |-
-                              ResourceFieldPath is a dot-separated path into the resource
-                              (e.g., "data.access_key_id" for Secrets, "status.atProvider.id" for Crossplane MRs)
+                          field:
+                            description: Field is a dot-separated path (e.g., "status.atProvider.id").
+                              The values of a Secret under "data." are decoded
+                            pattern: ^[^.]+([.][^.]+)*$
                             type: string
-                        required:
-                        - infrahubAttribute
-                        - resourceFieldPath
+                          label:
+                            description: Label is the key of a label
+                            minLength: 1
+                            type: string
                         type: object
-                      type: array
-                    infrahubIDFrom:
-                      description: InfrahubIDFrom specifies how to resolve the Infrahub
-                        object ID from the watched resource
-                      properties:
-                        resourceAnnotation:
-                          description: ResourceAnnotation reads the value from a resource
-                            annotation key
-                          type: string
-                        resourceFieldPath:
-                          description: ResourceFieldPath reads the value from a dot-separated
-                            field path (e.g., "status.atProvider.id")
-                          type: string
+                      description: Attributes maps the name of each Infrahub attribute
+                        to the source of its value in the resource
+                      minProperties: 1
                       type: object
-                    infrahubKind:
-                      description: InfrahubKind is the full Infrahub object kind (e.g.,
-                        "CustomerManagementSupportBucket")
+                    labelSelector:
+                      description: 'LabelSelector restricts the rule to the resources
+                        with these labels (default: every resource)'
+                      properties:
+                        matchExpressions:
+                          description: matchExpressions is a list of label selector
+                            requirements. The requirements are ANDed.
+                          items:
+                            description: |-
+                              A label selector requirement is a selector that contains values, a key, and an operator that
+                              relates the key and values.
+                            properties:
+                              key:
+                                description: key is the label key that the selector
+                                  applies to.
+                                type: string
+                              operator:
+                                description: |-
+                                  operator represents a key's relationship to a set of values.
+                                  Valid operators are In, NotIn, Exists and DoesNotExist.
+                                type: string
+                              values:
+                                description: |-
+                                  values is an array of string values. If the operator is In or NotIn,
+                                  the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                  the values array must be empty. This array is replaced during a strategic
+                                  merge patch.
+                                items:
+                                  type: string
+                                type: array
+                                x-kubernetes-list-type: atomic
+                            required:
+                            - key
+                            - operator
+                            type: object
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        matchLabels:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                            map is equivalent to an element of matchExpressions, whose key field is "key", the
+                            operator is "In", and the values array contains only "value". The requirements are ANDed.
+                          type: object
+                      type: object
+                      x-kubernetes-map-type: atomic
+                    namespace:
+                      description: 'Namespace of the resources (default: every namespace)'
                       type: string
+                    node:
+                      description: 'Node identifies the Infrahub node of each resource.
+                        The node must exist: it is never created'
+                      properties:
+                        humanFriendlyID:
+                          description: HumanFriendlyID contains the source of each
+                            element, in the order of human_friendly_id in the Infrahub
+                            schema
+                          items:
+                            description: ValueSource reads one value of a Kubernetes
+                              resource. Exactly one of its fields is set
+                            maxProperties: 1
+                            minProperties: 1
+                            properties:
+                              annotation:
+                                description: Annotation is the key of an annotation
+                                minLength: 1
+                                type: string
+                              field:
+                                description: Field is a dot-separated path (e.g.,
+                                  "status.atProvider.id"). The values of a Secret
+                                  under "data." are decoded
+                                pattern: ^[^.]+([.][^.]+)*$
+                                type: string
+                              label:
+                                description: Label is the key of a label
+                                minLength: 1
+                                type: string
+                            type: object
+                          minItems: 1
+                          type: array
+                        kind:
+                          description: Kind of the Infrahub node, with its namespace
+                            (e.g., "InfraCloudResource")
+                          pattern: ^[A-Z][a-zA-Z0-9]+$
+                          type: string
+                      required:
+                      - humanFriendlyID
+                      - kind
+                      type: object
+                    resources:
+                      description: Resources are the kinds of Kubernetes resources
+                        that the rule selects
+                      items:
+                        description: WriteBackResourceKinds are kinds of one Kubernetes
+                          API version
+                        properties:
+                          apiVersion:
+                            description: APIVersion of the resources (e.g., "v1",
+                              "ec2.aws.upbound.io/v1beta1")
+                            minLength: 1
+                            type: string
+                          kinds:
+                            description: Kinds of the resources (e.g., "Secret", "VPC")
+                            items:
+                              minLength: 1
+                              type: string
+                            minItems: 1
+                            type: array
+                        required:
+                        - apiVersion
+                        - kinds
+                        type: object
+                      minItems: 1
+                      type: array
                   required:
-                  - attributeMappings
-                  - infrahubIDFrom
-                  - infrahubKind
+                  - attributes
+                  - node
+                  - resources
                   type: object
+                minItems: 1
                 type: array
-              resourceSelector:
-                description: ResourceSelector identifies which Kubernetes resources
-                  to watch for write-back data
-                properties:
-                  apiVersion:
-                    description: APIVersion of the resource to watch (e.g., "v1",
-                      "tf.upbound.io/v1beta1")
-                    minLength: 1
-                    type: string
-                  kind:
-                    description: Kind of the resource to watch (e.g., "Secret", "Workspace",
-                      "Bucket")
-                    minLength: 1
-                    type: string
-                  labelSelector:
-                    additionalProperties:
-                      type: string
-                    description: LabelSelector filters resources by labels
-                    type: object
-                  namespace:
-                    description: Namespace to watch for resources (empty = all namespaces)
-                    type: string
-                required:
-                - apiVersion
-                - kind
-                type: object
               source:
                 description: Source contains the Infrahub connection information
                 properties:
-                  artefactName:
-                    description: Artifact name that is being handled by the operator,
-                      this is used to identify the resource in Infrahub
-                    minLength: 1
-                    type: string
                   infrahubAPIURL:
                     description: URL for the Infrahub API (e.g., https://infrahub.example.com)
                     pattern: ^(http|https)://[a-zA-Z0-9.-]+(:[0-9]+)?(?:/[a-zA-Z0-9-]+)*$
                     type: string
                   targetBranch:
                     default: main
-                    description: The target branch in Infrahub to interact with
+                    description: The branch in Infrahub that receives the values
                     minLength: 1
                     type: string
-                  targetDate:
-                    description: The target date in Infrahub for all the interactions
-                      (e.g., "2025-01-01T00:00:00Z or -2d" for the artifact from two
-                      days ago). If not set, the operator will use the current date.
-                    type: string
                 required:
-                - artefactName
                 - infrahubAPIURL
-                - targetBranch
                 type: object
             required:
-            - mappings
-            - resourceSelector
+            - rules
             - source
             type: object
           status:
-            description: InfrahubWriteBackStatus defines the observed state of InfrahubWriteBack
+            description: Status defines the observed state of InfrahubWriteBack
             properties:
+              failed:
+                description: Failed is the number of resources with an error
+                format: int32
+                type: integer
               lastError:
-                description: LastError provides details about the last error encountered
+                description: LastError summarizes the current failures and names their
+                  resources
                 type: string
-              lastWriteBackTime:
-                description: LastWriteBackTime indicates the last successful write-back
-                format: date-time
+              message:
+                description: Message names the rules that select no resource
                 type: string
-              processedResources:
-                description: ProcessedResources tracks which resources have been written
-                  back
+              recorded:
+                description: Recorded is the number of resources whose values are
+                  all recorded in Infrahub
+                format: int32
+                type: integer
+              resources:
+                description: Resources contains the result of each rule for each resource
+                  that it selects
                 items:
-                  description: ProcessedResourceStatus tracks the write-back state
-                    for a single resource
+                  description: WriteBackResourceStatus is the result of one rule for
+                    one resource
                   properties:
-                    infrahubObjectID:
-                      description: InfrahubObjectID that was updated
+                    apiVersion:
+                      description: APIVersion of the resource
                       type: string
-                    lastWriteBack:
-                      description: LastWriteBack timestamp
+                    kind:
+                      description: Kind of the resource
+                      type: string
+                    lastWriteBackTime:
+                      description: LastWriteBackTime is the last time that a value
+                        of the resource was written to Infrahub
                       format: date-time
+                      type: string
+                    message:
+                      description: Message names the missing values, or explains the
+                        failure
                       type: string
                     name:
                       description: Name of the resource
@@ -178,27 +282,53 @@ spec:
                     namespace:
                       description: Namespace of the resource
                       type: string
-                    resourceVersion:
-                      description: ResourceVersion of the resource when last processed
+                    node:
+                      description: Node is the Infrahub node of the resource
+                      properties:
+                        humanFriendlyID:
+                          description: HumanFriendlyID of the Infrahub node. It is
+                            empty when the resource does not have every element
+                          items:
+                            type: string
+                          type: array
+                        kind:
+                          description: Kind of the Infrahub node
+                          type: string
+                      required:
+                      - kind
+                      type: object
+                    state:
+                      description: State of the resource
+                      enum:
+                      - Recorded
+                      - Waiting
+                      - Failed
                       type: string
                   required:
-                  - infrahubObjectID
-                  - lastWriteBack
+                  - apiVersion
+                  - kind
                   - name
-                  - resourceVersion
+                  - node
+                  - state
                   type: object
                 type: array
+              waiting:
+                description: Waiting is the number of resources that do not have all
+                  their values yet
+                format: int32
+                type: integer
               writeBackState:
-                description: WriteBackState indicates the current state of the write-back
-                  operation
+                description: |-
+                  WriteBackState is Failed when a resource or a rule failed, Pending when a resource still waits for a value, and
+                  Succeeded otherwise
                 enum:
                 - Pending
-                - Running
                 - Succeeded
                 - Failed
-                - Stale
                 type: string
             type: object
+        required:
+        - spec
         type: object
     served: true
     storage: true

@@ -23,106 +23,172 @@ import (
 // InfrahubWriteBackSpec defines the desired state of InfrahubWriteBack
 type InfrahubWriteBackSpec struct {
 	// Source contains the Infrahub connection information
-	Source InfrahubSyncSource `json:"source" protobuf:"bytes,1,name=source"`
+	Source InfrahubWriteBackSource `json:"source"`
 
-	// ResourceSelector identifies which Kubernetes resources to watch for write-back data
-	ResourceSelector ResourceSelector `json:"resourceSelector" protobuf:"bytes,2,name=resourceSelector"`
-
-	// Mappings defines how watched resource fields map to Infrahub object attributes
-	Mappings []WriteBackMapping `json:"mappings" protobuf:"bytes,3,rep,name=mappings"`
+	// Rules define which values of which Kubernetes resources are recorded on which Infrahub nodes
+	// +kubebuilder:validation:MinItems=1
+	Rules []WriteBackRule `json:"rules"`
 }
 
-// ResourceSelector identifies Kubernetes resources to watch. Generic — works with any resource type.
-type ResourceSelector struct {
-	// APIVersion of the resource to watch (e.g., "v1", "tf.upbound.io/v1beta1")
-	// +kubebuilder:validation:Required
+// InfrahubWriteBackSource identifies the Infrahub branch that receives the values
+type InfrahubWriteBackSource struct {
+	// URL for the Infrahub API (e.g., https://infrahub.example.com)
+	// +kubebuilder:validation:Pattern="^(http|https)://[a-zA-Z0-9.-]+(:[0-9]+)?(?:/[a-zA-Z0-9-]+)*$"
+	InfrahubAPIURL string `json:"infrahubAPIURL"`
+
+	// The branch in Infrahub that receives the values
+	// +optional
 	// +kubebuilder:validation:MinLength=1
-	APIVersion string `json:"apiVersion" protobuf:"bytes,1,name=apiVersion"`
+	// +kubebuilder:default:="main"
+	TargetBranch string `json:"targetBranch,omitempty"`
+}
 
-	// Kind of the resource to watch (e.g., "Secret", "Workspace", "Bucket")
-	// +kubebuilder:validation:Required
+// WriteBackRule records values of the selected Kubernetes resources, each resource on one Infrahub node
+type WriteBackRule struct {
+	// Resources are the kinds of Kubernetes resources that the rule selects
+	// +kubebuilder:validation:MinItems=1
+	Resources []WriteBackResourceKinds `json:"resources"`
+
+	// Namespace of the resources (default: every namespace)
+	// +optional
+	Namespace string `json:"namespace,omitempty"`
+
+	// LabelSelector restricts the rule to the resources with these labels (default: every resource)
+	// +optional
+	LabelSelector *metav1.LabelSelector `json:"labelSelector,omitempty"`
+
+	// Node identifies the Infrahub node of each resource. The node must exist: it is never created
+	Node WriteBackNode `json:"node"`
+
+	// Attributes maps the name of each Infrahub attribute to the source of its value in the resource
+	// +kubebuilder:validation:MinProperties=1
+	Attributes map[string]ValueSource `json:"attributes"`
+}
+
+// WriteBackResourceKinds are kinds of one Kubernetes API version
+type WriteBackResourceKinds struct {
+	// APIVersion of the resources (e.g., "v1", "ec2.aws.upbound.io/v1beta1")
 	// +kubebuilder:validation:MinLength=1
-	Kind string `json:"kind" protobuf:"bytes,2,name=kind"`
+	APIVersion string `json:"apiVersion"`
 
-	// LabelSelector filters resources by labels
-	// +kubebuilder:validation:Optional
-	LabelSelector map[string]string `json:"labelSelector,omitempty" protobuf:"bytes,3,rep,name=labelSelector"`
-
-	// Namespace to watch for resources (empty = all namespaces)
-	// +kubebuilder:validation:Optional
-	Namespace string `json:"namespace,omitempty" protobuf:"bytes,4,name=namespace"`
+	// Kinds of the resources (e.g., "Secret", "VPC")
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:items:MinLength=1
+	Kinds []string `json:"kinds"`
 }
 
-// WriteBackMapping defines how a watched resource maps to an Infrahub object
-type WriteBackMapping struct {
-	// InfrahubKind is the full Infrahub object kind (e.g., "CustomerManagementSupportBucket")
-	// +kubebuilder:validation:Required
-	InfrahubKind string `json:"infrahubKind" protobuf:"bytes,1,name=infrahubKind"`
+// WriteBackNode identifies an Infrahub node by its human friendly ID
+type WriteBackNode struct {
+	// Kind of the Infrahub node, with its namespace (e.g., "InfraCloudResource")
+	// +kubebuilder:validation:Pattern="^[A-Z][a-zA-Z0-9]+$"
+	Kind string `json:"kind"`
 
-	// InfrahubIDFrom specifies how to resolve the Infrahub object ID from the watched resource
-	// +kubebuilder:validation:Required
-	InfrahubIDFrom ValueSource `json:"infrahubIDFrom" protobuf:"bytes,2,name=infrahubIDFrom"`
-
-	// AttributeMappings maps resource fields to Infrahub object attributes
-	AttributeMappings []AttributeMapping `json:"attributeMappings" protobuf:"bytes,3,rep,name=attributeMappings"`
+	// HumanFriendlyID contains the source of each element, in the order of human_friendly_id in the Infrahub schema
+	// +kubebuilder:validation:MinItems=1
+	HumanFriendlyID []ValueSource `json:"humanFriendlyID"`
 }
 
-// ValueSource resolves a value from a watched Kubernetes resource
+// ValueSource reads one value of a Kubernetes resource. Exactly one of its fields is set
+// +kubebuilder:validation:MinProperties=1
+// +kubebuilder:validation:MaxProperties=1
 type ValueSource struct {
-	// ResourceAnnotation reads the value from a resource annotation key
-	// +kubebuilder:validation:Optional
-	ResourceAnnotation string `json:"resourceAnnotation,omitempty" protobuf:"bytes,1,name=resourceAnnotation"`
+	// Field is a dot-separated path (e.g., "status.atProvider.id"). The values of a Secret under "data." are decoded
+	// +optional
+	// +kubebuilder:validation:Pattern="^[^.]+([.][^.]+)*$"
+	Field string `json:"field,omitempty"`
 
-	// ResourceFieldPath reads the value from a dot-separated field path (e.g., "status.atProvider.id")
-	// +kubebuilder:validation:Optional
-	ResourceFieldPath string `json:"resourceFieldPath,omitempty" protobuf:"bytes,2,name=resourceFieldPath"`
-}
+	// Annotation is the key of an annotation
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	Annotation string `json:"annotation,omitempty"`
 
-// AttributeMapping maps a Kubernetes resource field to an Infrahub object attribute
-type AttributeMapping struct {
-	// ResourceFieldPath is a dot-separated path into the resource
-	// (e.g., "data.access_key_id" for Secrets, "status.atProvider.id" for Crossplane MRs)
-	// +kubebuilder:validation:Required
-	ResourceFieldPath string `json:"resourceFieldPath" protobuf:"bytes,1,name=resourceFieldPath"`
-
-	// InfrahubAttribute is the Infrahub attribute name to write to
-	// +kubebuilder:validation:Required
-	InfrahubAttribute string `json:"infrahubAttribute" protobuf:"bytes,2,name=infrahubAttribute"`
+	// Label is the key of a label
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	Label string `json:"label,omitempty"`
 }
 
 // InfrahubWriteBackStatus defines the observed state of InfrahubWriteBack
 type InfrahubWriteBackStatus struct {
-	// WriteBackState indicates the current state of the write-back operation
-	// +kubebuilder:validation:Enum=Pending;Running;Succeeded;Failed;Stale
+	// WriteBackState is Failed when a resource or a rule failed, Pending when a resource still waits for a value, and
+	// Succeeded otherwise
+	// +kubebuilder:validation:Enum=Pending;Succeeded;Failed
 	WriteBackState State `json:"writeBackState,omitempty"`
 
-	// LastError provides details about the last error encountered
+	// Recorded is the number of resources whose values are all recorded in Infrahub
+	// +optional
+	Recorded *int32 `json:"recorded,omitempty"`
+
+	// Waiting is the number of resources that do not have all their values yet
+	// +optional
+	Waiting *int32 `json:"waiting,omitempty"`
+
+	// Failed is the number of resources with an error
+	// +optional
+	Failed *int32 `json:"failed,omitempty"`
+
+	// LastError summarizes the current failures and names their resources
 	LastError string `json:"lastError,omitempty"`
 
-	// LastWriteBackTime indicates the last successful write-back
-	LastWriteBackTime metav1.Time `json:"lastWriteBackTime,omitempty"`
+	// Message names the rules that select no resource
+	Message string `json:"message,omitempty"`
 
-	// ProcessedResources tracks which resources have been written back
-	ProcessedResources []ProcessedResourceStatus `json:"processedResources,omitempty"`
+	// Resources contains the result of each rule for each resource that it selects
+	Resources []WriteBackResourceStatus `json:"resources,omitempty"`
 }
 
-// ProcessedResourceStatus tracks the write-back state for a single resource
-type ProcessedResourceStatus struct {
-	// Name of the resource
-	Name string `json:"name"`
+// WriteBackResourceState is the result of a rule for one resource
+// +kubebuilder:validation:Enum=Recorded;Waiting;Failed
+type WriteBackResourceState string
+
+const (
+	// ResourceRecorded means that Infrahub contains every value of the resource
+	ResourceRecorded WriteBackResourceState = "Recorded"
+	// ResourceWaiting means that the resource does not have all its values yet
+	ResourceWaiting WriteBackResourceState = "Waiting"
+	// ResourceFailed means that a value could not be read or recorded
+	ResourceFailed WriteBackResourceState = "Failed"
+)
+
+// WriteBackResourceStatus is the result of one rule for one resource
+type WriteBackResourceStatus struct {
+	// APIVersion of the resource
+	APIVersion string `json:"apiVersion"`
+	// Kind of the resource
+	Kind string `json:"kind"`
 	// Namespace of the resource
 	Namespace string `json:"namespace,omitempty"`
-	// InfrahubObjectID that was updated
-	InfrahubObjectID string `json:"infrahubObjectID"`
-	// LastWriteBack timestamp
-	LastWriteBack metav1.Time `json:"lastWriteBack"`
-	// ResourceVersion of the resource when last processed
-	ResourceVersion string `json:"resourceVersion"`
+	// Name of the resource
+	Name string `json:"name"`
+	// Node is the Infrahub node of the resource
+	Node WriteBackNodeStatus `json:"node"`
+	// State of the resource
+	State WriteBackResourceState `json:"state"`
+	// Message names the missing values, or explains the failure
+	Message string `json:"message,omitempty"`
+	// LastWriteBackTime is the last time that a value of the resource was written to Infrahub
+	// +optional
+	LastWriteBackTime *metav1.Time `json:"lastWriteBackTime,omitempty"`
+}
+
+// WriteBackNodeStatus identifies the Infrahub node of a resource
+type WriteBackNodeStatus struct {
+	// Kind of the Infrahub node
+	Kind string `json:"kind"`
+	// HumanFriendlyID of the Infrahub node. It is empty when the resource does not have every element
+	HumanFriendlyID []string `json:"humanFriendlyID,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster
+// +kubebuilder:printcolumn:name="State",type=string,JSONPath=`.status.writeBackState`
+// +kubebuilder:printcolumn:name="Recorded",type=integer,JSONPath=`.status.recorded`
+// +kubebuilder:printcolumn:name="Waiting",type=integer,JSONPath=`.status.waiting`
+// +kubebuilder:printcolumn:name="Failed",type=integer,JSONPath=`.status.failed`
+// +kubebuilder:printcolumn:name="Error",type=string,JSONPath=`.status.lastError`
+// +kubebuilder:printcolumn:name="Message",type=string,priority=1,JSONPath=`.status.message`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // InfrahubWriteBack is the Schema for the infrahubwritebacks API
 type InfrahubWriteBack struct {
@@ -130,7 +196,7 @@ type InfrahubWriteBack struct {
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	// Spec defines the desired state of InfrahubWriteBack
-	Spec InfrahubWriteBackSpec `json:"spec,omitempty"`
+	Spec InfrahubWriteBackSpec `json:"spec"`
 	// Status defines the observed state of InfrahubWriteBack
 	Status InfrahubWriteBackStatus `json:"status,omitempty"`
 }
