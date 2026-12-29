@@ -187,11 +187,17 @@ func (c *statusCounter) Status() client.SubResourceWriter {
 }
 
 var _ = Describe("InfrahubWriteBack controller", func() {
-	type sources = map[string]infrahubv1alpha1.ValueSource
-	field := func(path string) infrahubv1alpha1.ValueSource { return infrahubv1alpha1.ValueSource{Field: path} }
-	label := func(key string) infrahubv1alpha1.ValueSource { return infrahubv1alpha1.ValueSource{Label: key} }
-	annotation := func(key string) infrahubv1alpha1.ValueSource {
-		return infrahubv1alpha1.ValueSource{Annotation: key}
+	type source = infrahubv1alpha1.ValueSource
+	type idElement = infrahubv1alpha1.IdentifierSource
+	type sources = map[string]infrahubv1alpha1.AttributeSource
+	field := func(path string) infrahubv1alpha1.AttributeSource {
+		return infrahubv1alpha1.AttributeSource{ValueSource: source{Field: path}}
+	}
+	label := func(key string) infrahubv1alpha1.AttributeSource {
+		return infrahubv1alpha1.AttributeSource{ValueSource: source{Label: key}}
+	}
+	annotation := func(key string) infrahubv1alpha1.AttributeSource {
+		return infrahubv1alpha1.AttributeSource{ValueSource: source{Annotation: key}}
 	}
 	const (
 		recorded = infrahubv1alpha1.ResourceRecorded
@@ -211,7 +217,7 @@ var _ = Describe("InfrahubWriteBack controller", func() {
 			Resources: []infrahubv1alpha1.WriteBackResourceKinds{{APIVersion: "v1", Kinds: []string{"ConfigMap"}}},
 			LabelSelector: &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
 				{Key: "example.com/network", Operator: metav1.LabelSelectorOpExists}}},
-			Node:       infrahubv1alpha1.WriteBackNode{Kind: "InfraNetwork", HumanFriendlyID: []infrahubv1alpha1.ValueSource{label("example.com/network")}},
+			Node:       infrahubv1alpha1.WriteBackNode{Kind: "InfraNetwork", HumanFriendlyID: []idElement{{ValueSource: source{Label: "example.com/network"}}}},
 			Attributes: attributes,
 		}
 	}
@@ -276,7 +282,8 @@ var _ = Describe("InfrahubWriteBack controller", func() {
 						map[string]any{"label": "example.com/network"}, map[string]any{"annotation": "example.com/resource"}}},
 					"attributes": map[string]any{
 						"identifier": map[string]any{"annotation": "crossplane.io/external-name"},
-						"vpc_id":     map[string]any{"field": "status.atProvider.id"}},
+						"vpc_id":     map[string]any{"field": "status.atProvider.id"},
+						"subnets":    map[string]any{"field": "status.atProvider.subnets", "default": "0"}},
 				}},
 			}
 			if change != nil {
@@ -295,6 +302,9 @@ var _ = Describe("InfrahubWriteBack controller", func() {
 		firstRule := func(spec map[string]any) map[string]any { return spec["rules"].([]any)[0].(map[string]any) }
 		valueSource := func(source map[string]any) func(map[string]any) {
 			return func(spec map[string]any) { firstRule(spec)["attributes"].(map[string]any)["vpc_id"] = source }
+		}
+		identifierSource := func(source map[string]any) func(map[string]any) {
+			return func(spec map[string]any) { firstRule(spec)["node"].(map[string]any)["humanFriendlyID"] = []any{source} }
 		}
 
 		It("accepts several kinds, a label selector and each source, and sets the branch", func() {
@@ -319,9 +329,12 @@ var _ = Describe("InfrahubWriteBack controller", func() {
 			func(change func(map[string]any), message string) {
 				Expect(apply(change)).To(MatchError(ContainSubstring(message)))
 			},
-			Entry("a value without a source", valueSource(map[string]any{}), "should have at least 1 properties"),
-			Entry("a value with two sources", valueSource(map[string]any{"field": "a", "label": "b"}), "must have at most 1 items"),
-			Entry("an unknown source", valueSource(map[string]any{"secret": "a"}), "should have at least 1 properties"),
+			Entry("a value without a source", valueSource(map[string]any{}), "exactly one of field, annotation and label must be set"),
+			Entry("a value with two sources", valueSource(map[string]any{"field": "a", "label": "b"}), "exactly one of field, annotation and label must be set"),
+			Entry("an unknown source", valueSource(map[string]any{"secret": "a"}), "exactly one of field, annotation and label must be set"),
+			Entry("a default without a source", valueSource(map[string]any{"default": "0"}), "exactly one of field, annotation and label must be set"),
+			Entry("an element of the human friendly ID without a source", identifierSource(map[string]any{}), "should have at least 1 properties"),
+			Entry("an element of the human friendly ID with two sources", identifierSource(map[string]any{"annotation": "a", "label": "b"}), "must have at most 1 items"),
 			Entry("an empty source", valueSource(map[string]any{"annotation": ""}), "should be at least 1 chars long"),
 			Entry("an empty part of a path", valueSource(map[string]any{"field": "status..id"}), "should match"),
 			Entry("no rule", func(s map[string]any) { s["rules"] = []any{} }, "should have at least 1 items"),
@@ -340,7 +353,7 @@ var _ = Describe("InfrahubWriteBack controller", func() {
 			fake.nodes["InfraNetwork[a uplink]"] = map[string]any{}
 			r := rule(sources{"identifier": annotation("example.com/external.name"), "status": label("zone")})
 			r.Resources[0].Kinds = []string{"ConfigMap", "ServiceAccount"}
-			r.Node.HumanFriendlyID = append(r.Node.HumanFriendlyID, annotation("example.com/resource"))
+			r.Node.HumanFriendlyID = append(r.Node.HumanFriendlyID, idElement{ValueSource: source{Annotation: "example.com/resource"}})
 			start(r)
 
 			status := pass()
@@ -402,6 +415,35 @@ var _ = Describe("InfrahubWriteBack controller", func() {
 			Expect(k8sClient.Update(ctx, a)).To(Succeed())
 			Expect(states(pass())).To(HaveKeyWithValue("a", ContainSubstring("waiting for identifier (field data.id), size (annotation example.com/size), status (field data.state)")))
 			Expect(fake.nodes["InfraNetwork[a]"]).To(Equal(map[string]any{"identifier": "id-a", "status": "active"}))
+		})
+	})
+
+	Describe("a default", func() {
+		It("is recorded while the resource does not have the value, and waits for nothing", func() {
+			size := field("data.size")
+			size.Default = "0"
+			a := network("a", map[string]string{"size": "20"})
+			start(rule(sources{"size": size}))
+			Expect(states(pass())).To(Equal(map[string]string{"a": "Recorded"}))
+			Expect(fake.nodes["InfraNetwork[a]"]).To(Equal(map[string]any{"size": 20.0}))
+
+			a.Data = nil
+			Expect(k8sClient.Update(ctx, a)).To(Succeed())
+			Expect(states(pass())).To(Equal(map[string]string{"a": "Recorded"}))
+			Expect(fake.nodes["InfraNetwork[a]"]).To(Equal(map[string]any{"size": 0.0}))
+		})
+
+		It("does not hide a field that is not a value, and is not recorded for a resource that does not exist", func() {
+			labels := field("metadata.labels")
+			labels.Default = "0"
+			a := network("a", nil)
+			fake.nodes["InfraNetwork[a]"]["size"] = 20.0
+			start(rule(sources{"size": labels}))
+			Expect(states(pass())).To(Equal(map[string]string{"a": "Failed: size: the field metadata.labels is not a text, a number or a boolean"}))
+
+			Expect(k8sClient.Delete(ctx, a)).To(Succeed())
+			Expect(pass().Resources).To(BeEmpty())
+			Expect(fake.nodes["InfraNetwork[a]"]).To(Equal(map[string]any{"size": 20.0}))
 		})
 	})
 
@@ -477,7 +519,7 @@ var _ = Describe("InfrahubWriteBack controller", func() {
 			badSelector := rule(identifier)
 			badSelector.LabelSelector.MatchExpressions[0].Operator = "Near"
 			zone := rule(identifier)
-			zone.Node = infrahubv1alpha1.WriteBackNode{Kind: "InfraZone", HumanFriendlyID: []infrahubv1alpha1.ValueSource{annotation("example.com/zone")}}
+			zone.Node = infrahubv1alpha1.WriteBackNode{Kind: "InfraZone", HumanFriendlyID: []idElement{{ValueSource: source{Annotation: "example.com/zone"}}}}
 			start(unknownKind, unknownAttribute, forbidden, badSelector, zone)
 
 			status := pass()

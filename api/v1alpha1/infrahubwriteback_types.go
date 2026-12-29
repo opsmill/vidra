@@ -62,7 +62,7 @@ type WriteBackRule struct {
 
 	// Attributes maps the name of each Infrahub attribute to the source of its value in the resource
 	// +kubebuilder:validation:MinProperties=1
-	Attributes map[string]ValueSource `json:"attributes"`
+	Attributes map[string]AttributeSource `json:"attributes"`
 }
 
 // WriteBackResourceKinds are kinds of one Kubernetes API version
@@ -85,12 +85,28 @@ type WriteBackNode struct {
 
 	// HumanFriendlyID contains the source of each element, in the order of human_friendly_id in the Infrahub schema
 	// +kubebuilder:validation:MinItems=1
-	HumanFriendlyID []ValueSource `json:"humanFriendlyID"`
+	HumanFriendlyID []IdentifierSource `json:"humanFriendlyID"`
+}
+
+// IdentifierSource reads one element of the human friendly ID of an Infrahub node
+// +kubebuilder:validation:MinProperties=1
+// +kubebuilder:validation:MaxProperties=1
+type IdentifierSource struct {
+	ValueSource `json:",inline"`
+}
+
+// AttributeSource reads the value of one Infrahub attribute
+// +kubebuilder:validation:XValidation:rule="(has(self.field) ? 1 : 0) + (has(self.annotation) ? 1 : 0) + (has(self.label) ? 1 : 0) == 1",message="exactly one of field, annotation and label must be set"
+type AttributeSource struct {
+	ValueSource `json:",inline"`
+
+	// Default is recorded while the resource does not have the value. Without it, the attribute keeps its last value
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	Default string `json:"default,omitempty"`
 }
 
 // ValueSource reads one value of a Kubernetes resource. Exactly one of its fields is set
-// +kubebuilder:validation:MinProperties=1
-// +kubebuilder:validation:MaxProperties=1
 type ValueSource struct {
 	// Field is a dot-separated path (e.g., "status.atProvider.id"). The values of a Secret under "data." are decoded
 	// +optional

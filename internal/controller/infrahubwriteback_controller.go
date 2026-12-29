@@ -197,12 +197,12 @@ func newWriteBackItem(rule infrahubv1alpha1.WriteBackRule, res *unstructured.Uns
 	}
 
 	var humanFriendlyID []string
-	for _, source := range rule.Node.HumanFriendlyID {
-		value, err := readValue(res, source)
+	for _, element := range rule.Node.HumanFriendlyID {
+		value, err := readValue(res, element.ValueSource)
 		if err != nil {
-			item.fail("human friendly ID: the %s %v", describeSource(source), err)
+			item.fail("human friendly ID: the %s %v", describeSource(element.ValueSource), err)
 		} else if value == "" {
-			item.fail("human friendly ID: the resource has no %s", describeSource(source))
+			item.fail("human friendly ID: the resource has no %s", describeSource(element.ValueSource))
 		}
 		humanFriendlyID = append(humanFriendlyID, value)
 	}
@@ -212,11 +212,14 @@ func newWriteBackItem(rule infrahubv1alpha1.WriteBackRule, res *unstructured.Uns
 
 	for _, attribute := range slices.Sorted(maps.Keys(rule.Attributes)) {
 		source := rule.Attributes[attribute]
-		value, err := readValue(res, source)
+		value, err := readValue(res, source.ValueSource)
+		if value == "" {
+			value = source.Default
+		}
 		if err != nil {
-			item.fail("%s: the %s %v", attribute, describeSource(source), err)
+			item.fail("%s: the %s %v", attribute, describeSource(source.ValueSource), err)
 		} else if value == "" {
-			item.waiting = append(item.waiting, fmt.Sprintf("%s (%s)", attribute, describeSource(source)))
+			item.waiting = append(item.waiting, fmt.Sprintf("%s (%s)", attribute, describeSource(source.ValueSource)))
 		} else {
 			item.values[attribute] = value
 		}

@@ -71,13 +71,17 @@ spec:
                   properties:
                     attributes:
                       additionalProperties:
-                        description: ValueSource reads one value of a Kubernetes resource.
-                          Exactly one of its fields is set
-                        maxProperties: 1
-                        minProperties: 1
+                        description: AttributeSource reads the value of one Infrahub
+                          attribute
                         properties:
                           annotation:
                             description: Annotation is the key of an annotation
+                            minLength: 1
+                            type: string
+                          default:
+                            description: Default is recorded while the resource does
+                              not have the value. Without it, the attribute keeps
+                              its last value
                             minLength: 1
                             type: string
                           field:
@@ -90,6 +94,11 @@ spec:
                             minLength: 1
                             type: string
                         type: object
+                        x-kubernetes-validations:
+                        - message: exactly one of field, annotation and label must
+                            be set
+                          rule: '(has(self.field) ? 1 : 0) + (has(self.annotation)
+                            ? 1 : 0) + (has(self.label) ? 1 : 0) == 1'
                       description: Attributes maps the name of each Infrahub attribute
                         to the source of its value in the resource
                       minProperties: 1
@@ -153,8 +162,8 @@ spec:
                             element, in the order of human_friendly_id in the Infrahub
                             schema
                           items:
-                            description: ValueSource reads one value of a Kubernetes
-                              resource. Exactly one of its fields is set
+                            description: IdentifierSource reads one element of the
+                              human friendly ID of an Infrahub node
                             maxProperties: 1
                             minProperties: 1
                             properties:

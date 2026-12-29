@@ -105,6 +105,21 @@ Each element of `humanFriendlyID` and each attribute has exactly one of these so
 
 The value is a text, a number or a boolean. Vidra decodes the values of a Secret under `data`.
 
+### A value for a field that is missing
+
+Some controllers remove a field when its value is zero, false or empty. For example, Crossplane counts the resources that use a `ProviderConfig` in the field `status.users`, and removes the field when no resource uses it. Without a `default`, the attribute in Infrahub then keeps the last count.
+
+An attribute can have a `default` next to its source. Vidra records it while the resource exists and does not have the value:
+
+```yaml
+attributes:
+  managed_resources:
+    field: status.users
+    default: "0"
+```
+
+Vidra records the default also before the controller sets the field for the first time. When the resource is deleted, Vidra records nothing, and the attribute keeps its last value.
+
 <Admonition type="warning" title="Values of a Secret">
 Everyone who can view the node in Infrahub can view a value that Vidra records from a Secret. Vidra does not write the values of Secrets in its own messages. When Infrahub refuses a value, its error text can contain that value, and Vidra copies the text to the status.
 </Admonition>
@@ -158,7 +173,7 @@ When a rule selects no resource, `status.message` names the rule. The state can 
 ## Which values Vidra writes and which it keeps
 
 - **Vidra replaces an edited value.** The Kubernetes resource is the source of the value. When a person edits a recorded attribute in Infrahub, Vidra writes the value of the resource again in the next pass.
-- **Vidra never erases a value.** When a field is missing or empty, or the resource is deleted, the attribute in Infrahub keeps its last value. The same applies when a rule or the `InfrahubWriteBack` resource is deleted.
+- **Vidra never erases a value.** When a field is missing or empty and has no `default`, or when the resource is deleted, the attribute in Infrahub keeps its last value. The same applies when a rule or the `InfrahubWriteBack` resource is deleted.
 - **Vidra does not choose between two values.** When two resources of one `InfrahubWriteBack` give different values for the same attribute of the same node, both fail and Vidra writes neither value. Vidra does not compare two `InfrahubWriteBack` resources: do not record the same attribute with both.
 - **A failure does not stop the other resources.** Vidra records them, and tries the failed ones again in the next pass. When Infrahub does not answer or refuses the login, Vidra stops the pass and tries everything again in the next one.
 - **Vidra writes attributes of the kind `HashedPassword` in each pass.** Infrahub returns only the hash, so the comparison always finds a difference.
